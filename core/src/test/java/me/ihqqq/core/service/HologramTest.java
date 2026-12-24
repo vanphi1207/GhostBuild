@@ -22,7 +22,7 @@ class HologramTest {
     private static final UUID A = new UUID(0, 1);
     private static final UUID B = new UUID(0, 2);
 
-    private static final class Fake implements HologramRenderer<Object> {
+    private static class Fake implements HologramRenderer<Object> {
         final Set<Vec3i> built = new HashSet<>();
         int alive;
 
@@ -140,6 +140,30 @@ class HologramTest {
                 BlockState.parse("a[type=bottom,waterlogged=false]")));
         assertTrue(BlockMatcher.matches(BlockState.parse("a[type=left,waterlogged=false]"),
                 BlockState.parse("a[type=single,waterlogged=false]")));
+    }
+
+    @Test
+    void filteringIsSpreadOverTicks() {
+        int[] checks = {0};
+        Fake fake = new Fake() {
+            @Override
+            public boolean needed(UUID viewer, Vec3i p, BlockState s) {
+                checks[0]++;
+                return super.needed(viewer, p, s);
+            }
+        };
+        var engine = new HologramEngine<>(fake, settings(100, 100, 1), () -> 0L);
+        var plan = HologramPlanner.plan(cube(), at(-1), new Vec3i(9, 0, 0), 24, s -> false);
+        fake.built.addAll(plan.keySet());
+        engine.show(A, plan);
+        assertEquals(0, checks[0]);
+        engine.tick(Throttle.State.NORMAL);
+        assertEquals(10, checks[0]);
+        engine.tick(Throttle.State.NORMAL);
+        engine.tick(Throttle.State.NORMAL);
+        engine.tick(Throttle.State.NORMAL);
+        assertEquals(27, checks[0]);
+        assertEquals(0, fake.alive);
     }
 
     @Test

@@ -174,6 +174,10 @@ public final class PlacementController implements Listener {
         });
         progress.tick();
         engine.tick(state);
+        // Giải phóng schematic không còn dùng kể cả khi không ai đụng tới cache (P9)
+        if (ticks % 1200 == 0) {
+            cache.get().evictExpired();
+        }
         if (ticks % 2 == 0) {
             sessions.forEach((id, s) -> {
                 if (s.aiming) {
