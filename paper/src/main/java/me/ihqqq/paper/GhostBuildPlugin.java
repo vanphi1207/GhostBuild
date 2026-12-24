@@ -1,6 +1,7 @@
 package me.ihqqq.paper;
 
 import me.ihqqq.paper.easy.EasyPlaceService;
+import me.ihqqq.paper.easy.FloatingBlocks;
 import me.ihqqq.paper.easy.ChestLinks;
 import me.ihqqq.core.config.EasyPlaceSettings;
 import me.ihqqq.paper.protect.ProtectionGuard;
@@ -94,7 +95,9 @@ public final class GhostBuildPlugin extends JavaPlugin {
         grants = new GrantCommands(storage, storage, placements, database, scheduler,
                 () -> messages, () -> ownershipSettings, getLogger());
         chestLinks = new ChestLinks(placements, () -> messages, () -> easyPlaceSettings);
-        easyPlace = new EasyPlaceService(placements, chestLinks, () -> messages, () -> easyPlaceSettings);
+        FloatingBlocks floating = new FloatingBlocks();
+        getServer().getPluginManager().registerEvents(floating, this);
+        easyPlace = new EasyPlaceService(placements, chestLinks, floating, () -> messages, () -> easyPlaceSettings);
         placements.progress().chestCounter(chestLinks::count);
         getServer().getPluginManager().registerEvents(easyPlace, this);
         getServer().getPluginManager().registerEvents(placements, this);

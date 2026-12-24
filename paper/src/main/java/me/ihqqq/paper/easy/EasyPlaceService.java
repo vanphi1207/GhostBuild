@@ -47,15 +47,17 @@ public final class EasyPlaceService implements Listener {
 
     private final PlacementController placements;
     private final ChestLinks chests;
+    private final FloatingBlocks floating;
     private final Supplier<Messages> messages;
     private final Supplier<EasyPlaceSettings> settings;
     private final Set<UUID> enabled = new HashSet<>();
     private final Map<UUID, Integer> lastUse = new HashMap<>();
 
-    public EasyPlaceService(PlacementController placements, ChestLinks chests, Supplier<Messages> messages,
+    public EasyPlaceService(PlacementController placements, ChestLinks chests, FloatingBlocks floating, Supplier<Messages> messages,
                             Supplier<EasyPlaceSettings> settings) {
         this.placements = placements;
         this.chests = chests;
+        this.floating = floating;
         this.messages = messages;
         this.settings = settings;
     }
@@ -192,7 +194,8 @@ public final class EasyPlaceService implements Listener {
             parts.add(new Part(block, data));
         }
         Part first = parts.get(0);
-        if (!first.data().isSupported(first.block())) {
+        boolean unsupported = !FloatingBlocks.supported(first.block(), first.data());
+        if (unsupported && !settings.get().allowUnsupported()) {
             tell(player, "easy-support");
             return;
         }
@@ -213,7 +216,7 @@ public final class EasyPlaceService implements Listener {
                 return;
             }
         }
-        if (!apply(player, parts, item)) {
+        if (!apply(player, parts, item, unsupported)) {
             tell(player, "easy-denied");
             return;
         }
@@ -225,11 +228,15 @@ public final class EasyPlaceService implements Listener {
     }
 
     /** Đặt rồi phát BlockPlaceEvent để plugin bảo vệ và ghi log xử lý; bị hủy thì trả lại như cũ. */
-    private boolean apply(Player player, List<Part> parts, Material item) {
+    private boolean apply(Player player, List<Part> parts, Material item, boolean unsupported) {
         List<org.bukkit.block.BlockState> before = parts.stream().map(part -> part.block().getState()).toList();
+        // Đăng ký giữ trước khi đặt, để không rơi ngay trong lúc đặt
+        if (unsupported) {
+            parts.forEach(part -> floating.hold(part.block(), part.data().getMaterial()));
+        }
         for (int i = 0; i < parts.size(); i++) {
             // Chỉ cập nhật vật lý khi đặt ô cuối, để nửa dưới cửa không tự vỡ
-            parts.get(i).block().setBlockData(parts.get(i).data(), i == parts.size() - 1);
+            parts.get(i).block().setBlockData(parts.get(i).data(), !unsupported && i == parts.size() - 1);
         }
         boolean allowed = true;
         for (int i = 0; i < parts.size() && allowed; i++) {
@@ -241,6 +248,7 @@ public final class EasyPlaceService implements Listener {
             allowed = !event.isCancelled() && event.canBuild();
         }
         if (!allowed) {
+            parts.forEach(part -> floating.release(part.block()));
             before.forEach(state -> state.update(true, false));
             return false;
         }

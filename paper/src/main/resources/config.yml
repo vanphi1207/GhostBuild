@@ -51,3 +51,4 @@ easyplace:
   chests: true # cho lấy vật liệu từ rương đã liên kết
   chest-radius: 16 # khoảng cách tối đa từ rương tới công trình
   max-chests: 6
+  allow-unsupported: true # đặt cả block chưa có điểm tựa (đuốc, ray, cát...)
