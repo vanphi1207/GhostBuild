@@ -1,0 +1,47 @@
+config-version: 2
+language: vi # vi hoặc en
+performance:
+  schematic:
+    max-volume: 500000
+    max-blocks: 100000
+    max-file-kb: 4096
+    cache-size: 20
+    cache-expire-minutes: 10
+  progress:
+    blocks-per-tick: 1000 # số ô quét mỗi tick, chia cho mọi người
+    time-budget-ms: 1
+  render:
+    radius: 24
+    update-interval-ticks: 10
+    max-displays-per-player: 1500
+    max-displays-global: 20000
+    max-spawns-per-tick: 200
+    time-budget-ms: 2
+  placements:
+    max-active-global: 30
+    idle-timeout-minutes: 10
+  throttle:
+    enabled: true
+    slow-mspt: 40
+    pause-mspt: 47
+    resume-mspt: 35
+
+database:
+  type: sqlite # sqlite hoặc mysql
+  mysql:
+    host: localhost
+    port: 3306
+    database: ghostbuild
+    username: root
+    password: ""
+
+ownership:
+  usage:
+    mode: UNLIMITED # UNLIMITED hoặc LIMITED
+    max-placements: 3 # dùng khi mode là LIMITED
+
+progress:
+  bossbar: true
+
+protection:
+  enabled: true # không cho chốt hình chiếu vào vùng WorldGuard hoặc claim GriefPrevention không được xây
