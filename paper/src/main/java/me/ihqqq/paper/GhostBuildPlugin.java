@@ -95,13 +95,15 @@ public final class GhostBuildPlugin extends JavaPlugin {
         grants = new GrantCommands(storage, storage, placements, database, scheduler,
                 () -> messages, () -> ownershipSettings, getLogger());
         chestLinks = new ChestLinks(placements, () -> messages, () -> easyPlaceSettings);
-        FloatingBlocks floating = new FloatingBlocks();
+        FloatingBlocks floating = new FloatingBlocks(this);
         getServer().getPluginManager().registerEvents(floating, this);
-        easyPlace = new EasyPlaceService(placements, chestLinks, floating, () -> messages, () -> easyPlaceSettings);
+        easyPlace = new EasyPlaceService(this, placements, chestLinks, floating, () -> messages,
+                () -> easyPlaceSettings);
         placements.progress().chestCounter(chestLinks::count);
         getServer().getPluginManager().registerEvents(easyPlace, this);
         getServer().getPluginManager().registerEvents(placements, this);
         scheduler.repeating(placements::tick);
+        scheduler.repeating(easyPlace::tick);
     }
 
     private HikariDataSource openDatabase() {
@@ -142,6 +144,9 @@ public final class GhostBuildPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (easyPlace != null) {
+            easyPlace.shutdown();
+        }
         if (placements != null) {
             placements.shutdown();
         }
