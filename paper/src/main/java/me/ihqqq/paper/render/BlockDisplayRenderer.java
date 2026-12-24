@@ -78,6 +78,10 @@ public final class BlockDisplayRenderer implements HologramRenderer<BlockDisplay
                 || !world.isChunkLoaded(p.x() >> 4, p.z() >> 4)) {
             return false;
         }
+        // Đang xem trước thì không so với thế giới, kẻo ô biến mất làm lộ loại block đúng
+        if (previews.contains(viewer)) {
+            return true;
+        }
         BlockData actual = world.getBlockAt(p.x(), p.y(), p.z()).getBlockData();
         return actual.getMaterial() != target.getMaterial()
                 || !BlockMatcher.matches(state, BlockState.parse(actual.getAsString()));

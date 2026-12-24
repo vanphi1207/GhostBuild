@@ -45,3 +45,9 @@ progress:
 
 protection:
   enabled: true # không cho chốt hình chiếu vào vùng WorldGuard hoặc claim GriefPrevention không được xây
+
+easyplace:
+  enabled: true
+  chests: true # cho lấy vật liệu từ rương đã liên kết
+  chest-radius: 16 # khoảng cách tối đa từ rương tới công trình
+  max-chests: 6

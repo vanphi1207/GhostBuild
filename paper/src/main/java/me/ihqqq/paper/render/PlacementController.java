@@ -828,6 +828,19 @@ public final class PlacementController implements Listener {
         return joined.isEmpty() ? "-" : joined;
     }
 
+    /** Hình chiếu đã chốt vị trí. */
+    public record Build(Blueprint view, UUID world, Vec3i origin, int layer) {
+    }
+
+    /** Rỗng khi đang ngắm, đang xem trước (chưa tốn lượt) hoặc đang xoay. */
+    public Optional<Build> build(UUID id) {
+        Session s = sessions.get(id);
+        if (s == null || s.aiming || s.preview || s.confirming || s.view == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new Build(s.view, s.placement.world(), s.placement.origin(), s.placement.layer()));
+    }
+
     public String[] stats() {
         return new String[]{
                 "placements", Integer.toString(sessions.size()),

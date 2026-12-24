@@ -33,6 +33,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
+import java.util.function.ToIntBiFunction;
 
 public final class ProgressService {
 
@@ -72,6 +73,13 @@ public final class ProgressService {
         this.messages = messages;
         this.redraw = redraw;
         this.settings = settings;
+    }
+
+    private ToIntBiFunction<Player, Material> stored = (player, material) -> 0;
+
+    /** Cách đếm vật phẩm trong rương liên kết. */
+    public void chestCounter(ToIntBiFunction<Player, Material> counter) {
+        stored = counter;
     }
 
     public void configure(ProgressSettings value) {
@@ -291,7 +299,8 @@ public final class ProgressService {
         for (var row : rows.subList((current - 1) * PAGE, Math.min(rows.size(), current * PAGE))) {
             int remaining = row.getValue()[0] - row.getValue()[1];
             player.sendMessage(name(row.getKey()).append(messages.get().component("material-line",
-                    "need", Integer.toString(remaining), "have", Integer.toString(carried(player, row.getKey())))));
+                    "need", Integer.toString(remaining), "have", Integer.toString(carried(player, row.getKey())),
+                    "chest", Integer.toString(stored.applyAsInt(player, row.getKey())))));
         }
     }
 

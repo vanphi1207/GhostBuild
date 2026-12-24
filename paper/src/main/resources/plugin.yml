@@ -9,6 +9,8 @@ libraries:
 depend: [WorldEdit]
 softdepend: [WorldGuard, GriefPrevention]
 permissions:
+  ghostbuild.easyplace:
+    default: true
   ghostbuild.bypass.protection:
     default: op
   ghostbuild.admin:

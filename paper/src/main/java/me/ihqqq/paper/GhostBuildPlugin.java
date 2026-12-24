@@ -1,5 +1,8 @@
 package me.ihqqq.paper;
 
+import me.ihqqq.paper.easy.EasyPlaceService;
+import me.ihqqq.paper.easy.ChestLinks;
+import me.ihqqq.core.config.EasyPlaceSettings;
 import me.ihqqq.paper.protect.ProtectionGuard;
 import me.ihqqq.paper.adapter.WorldGuardCheck;
 import me.ihqqq.paper.adapter.AreaCheck;
@@ -48,6 +51,9 @@ public final class GhostBuildPlugin extends JavaPlugin {
     private BlueprintCache cache;
     private BlueprintImporter importer;
     private PlacementController placements;
+    private EasyPlaceSettings easyPlaceSettings;
+    private EasyPlaceService easyPlace;
+    private ChestLinks chestLinks;
     private OwnershipSettings ownershipSettings;
     private GrantCommands grants;
     private HikariDataSource dataSource;
@@ -87,6 +93,10 @@ public final class GhostBuildPlugin extends JavaPlugin {
                 () -> ownershipSettings, progressSettings(), protectionGuard());
         grants = new GrantCommands(storage, storage, placements, database, scheduler,
                 () -> messages, () -> ownershipSettings, getLogger());
+        chestLinks = new ChestLinks(placements, () -> messages, () -> easyPlaceSettings);
+        easyPlace = new EasyPlaceService(placements, chestLinks, () -> messages, () -> easyPlaceSettings);
+        placements.progress().chestCounter(chestLinks::count);
+        getServer().getPluginManager().registerEvents(easyPlace, this);
         getServer().getPluginManager().registerEvents(placements, this);
         scheduler.repeating(placements::tick);
     }
@@ -157,6 +167,7 @@ public final class GhostBuildPlugin extends JavaPlugin {
         text.setDefaults(YamlConfiguration.loadConfiguration(
                 new InputStreamReader(Objects.requireNonNull(getResource(langPath)), StandardCharsets.UTF_8)));
         messages = new Messages(text);
+        easyPlaceSettings = EasyPlaceSettings.read(getConfig()::get, getLogger()::warning);
         ownershipSettings = OwnershipSettings.read(getConfig()::get, getLogger()::warning);
         importService = new ImportService(settings, schematicDirectory(), new WorldEditSchematicLoader());
         cache = new BlueprintCache(settings.cacheSize(),
@@ -165,6 +176,14 @@ public final class GhostBuildPlugin extends JavaPlugin {
             placements.configure(renderSettings());
             placements.configureProgress(progressSettings());
         }
+    }
+
+    public EasyPlaceService easyPlace() {
+        return easyPlace;
+    }
+
+    public ChestLinks chestLinks() {
+        return chestLinks;
     }
 
     private ProtectionGuard protectionGuard() {
