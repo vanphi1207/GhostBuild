@@ -106,7 +106,9 @@ public final class GhostBuildPlugin extends JavaPlugin {
         placements.configureOffline(offlineKeepMinutes());
         grants = new GrantCommands(storage, storage, placements, database, scheduler,
                 () -> messages, () -> ownershipSettings, getLogger());
-        chestLinks = new ChestLinks(placements, () -> messages, () -> easyPlaceSettings);
+        chestLinks = new ChestLinks(this, placements, () -> messages, () -> easyPlaceSettings, storage, database,
+                scheduler);
+        getServer().getPluginManager().registerEvents(chestLinks, this);
         FloatingBlocks floating = new FloatingBlocks(this);
         getServer().getPluginManager().registerEvents(floating, this);
         easyPlace = new EasyPlaceService(this, placements, chestLinks, floating, () -> messages,
@@ -134,6 +136,7 @@ public final class GhostBuildPlugin extends JavaPlugin {
         scheduler.repeating(autoBuild::tick);
         // Plugin được nạp lại khi đang có người chơi
         getServer().getOnlinePlayers().forEach(placements::resume);
+        getServer().getOnlinePlayers().forEach(chestLinks::load);
     }
 
     private HikariDataSource openDatabase() {

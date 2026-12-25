@@ -4,6 +4,7 @@ import me.ihqqq.core.model.BlueprintInfo;
 import me.ihqqq.core.model.Placement;
 import me.ihqqq.core.model.UsagePolicy;
 import me.ihqqq.core.model.Vec3i;
+import me.ihqqq.core.port.ChestStore;
 import me.ihqqq.core.service.AccessService;
 import me.ihqqq.core.service.AccessService.Access;
 import me.ihqqq.core.transform.Mirror;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.sqlite.SQLiteDataSource;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -76,6 +78,23 @@ class JdbcStorageTest {
         assertTrue(reopened.suspended(A).isPresent());
         reopened.purge(1000);
         assertTrue(reopened.suspended(A).isEmpty());
+    }
+
+    @Test
+    void chestLinksSurviveRestartPerPlayer() {
+        UUID other = new UUID(0, 2);
+        var first = new ChestStore.Link(A, new Vec3i(1, 2, 3), "a");
+        var second = new ChestStore.Link(A, new Vec3i(4, 5, 6), "b");
+        storage.link(A, first);
+        storage.link(A, first);
+        storage.link(A, second);
+        storage.link(other, first);
+        assertEquals(2, new JdbcStorage(source).chests(A).size());
+        storage.unlink(A, A, first.position());
+        assertEquals(List.of(second), storage.chests(A));
+        storage.unlinkAll(A);
+        assertTrue(storage.chests(A).isEmpty());
+        assertEquals(List.of(first), storage.chests(other));
     }
 
     @Test

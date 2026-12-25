@@ -5,6 +5,7 @@ import me.ihqqq.core.model.Ownership;
 import me.ihqqq.core.model.Placement;
 import me.ihqqq.core.model.Vec3i;
 import me.ihqqq.core.port.BlueprintRepository;
+import me.ihqqq.core.port.ChestStore;
 import me.ihqqq.core.port.OwnershipStore;
 import me.ihqqq.core.port.SessionStore;
 import me.ihqqq.core.transform.Mirror;
@@ -28,7 +29,7 @@ import java.util.concurrent.ConcurrentSkipListMap;
  * SQL dùng chung cho SQLite và MySQL. Bản thiết kế được giữ trong RAM nên đọc trên luồng chính được;
  * mọi phương thức khác chặn luồng.
  */
-public final class JdbcStorage implements BlueprintRepository, OwnershipStore, SessionStore {
+public final class JdbcStorage implements BlueprintRepository, OwnershipStore, SessionStore, ChestStore {
 
     private static final int VERSION = 1;
 
@@ -49,6 +50,9 @@ public final class JdbcStorage implements BlueprintRepository, OwnershipStore, S
                     + "world VARCHAR(36) NOT NULL, x INT NOT NULL, y INT NOT NULL, z INT NOT NULL, "
                     + "mirror VARCHAR(8) NOT NULL, rotation VARCHAR(8) NOT NULL, layer INT NOT NULL, "
                     + "saved_at BIGINT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS gb_chests (player VARCHAR(36) NOT NULL, world VARCHAR(36) NOT NULL, "
+                    + "x INT NOT NULL, y INT NOT NULL, z INT NOT NULL, token VARCHAR(36) NOT NULL, "
+                    + "PRIMARY KEY (player, world, x, y, z))",
             "CREATE TABLE IF NOT EXISTS gb_ledger (id VARCHAR(36) PRIMARY KEY, created BIGINT NOT NULL, "
                     + "type VARCHAR(16) NOT NULL, player VARCHAR(36) NOT NULL, other VARCHAR(36), "
                     + "blueprint VARCHAR(32) NOT NULL, amount DOUBLE NOT NULL, state VARCHAR(16) NOT NULL)"
@@ -249,6 +253,47 @@ public final class JdbcStorage implements BlueprintRepository, OwnershipStore, S
     @Override
     public void purge(long before) {
         transaction(c -> update(c, "DELETE FROM gb_sessions WHERE saved_at <= ?", before));
+    }
+
+    @Override
+    public List<Link> chests(UUID player) {
+        return transaction(c -> {
+            try (PreparedStatement s = prepare(c, "SELECT * FROM gb_chests WHERE player = ?", player.toString());
+                 ResultSet rows = s.executeQuery()) {
+                List<Link> result = new ArrayList<>();
+                while (rows.next()) {
+                    result.add(new Link(UUID.fromString(rows.getString("world")),
+                            new Vec3i(rows.getInt("x"), rows.getInt("y"), rows.getInt("z")),
+                            rows.getString("token")));
+                }
+                return result;
+            }
+        });
+    }
+
+    @Override
+    public void link(UUID player, Link link) {
+        transaction(c -> {
+            deleteChest(c, player, link.world(), link.position());
+            update(c, "INSERT INTO gb_chests VALUES (?,?,?,?,?,?)", player.toString(), link.world().toString(),
+                    link.position().x(), link.position().y(), link.position().z(), link.token());
+            return null;
+        });
+    }
+
+    @Override
+    public void unlink(UUID player, UUID world, Vec3i position) {
+        transaction(c -> deleteChest(c, player, world, position));
+    }
+
+    @Override
+    public void unlinkAll(UUID player) {
+        transaction(c -> update(c, "DELETE FROM gb_chests WHERE player = ?", player.toString()));
+    }
+
+    private static int deleteChest(Connection c, UUID player, UUID world, Vec3i p) throws SQLException {
+        return update(c, "DELETE FROM gb_chests WHERE player = ? AND world = ? AND x = ? AND y = ? AND z = ?",
+                player.toString(), world.toString(), p.x(), p.y(), p.z());
     }
 
     private static void log(Connection c, String type, UUID player, String blueprintId, int uses)
