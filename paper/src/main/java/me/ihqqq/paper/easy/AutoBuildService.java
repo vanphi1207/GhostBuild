@@ -5,6 +5,7 @@ import me.ihqqq.core.config.RenderSettings;
 import me.ihqqq.core.model.BlockState;
 import me.ihqqq.core.model.Blueprint;
 import me.ihqqq.core.model.Vec3i;
+import me.ihqqq.core.service.BlockMatcher;
 import me.ihqqq.core.service.MaterialUnits;
 import me.ihqqq.core.service.PlaceRules;
 import me.ihqqq.core.service.Throttle;
@@ -229,8 +230,15 @@ public final class AutoBuildService implements Listener {
         }
         Block block = world.getBlockAt(cell.x(), cell.y(), cell.z());
         Vec3i move = PlaceRules.toPrimary(wanted);
-        // Đã đúng loại, hoặc là nửa trên cửa / đầu giường (đặt cùng ô chính)
-        if (block.getType() == data.getMaterial() || move.x() != 0 || move.y() != 0 || move.z() != 0) {
+        // Đúng loại nhưng sai hướng thì chưa xong: người chơi phải phá và đặt lại
+        if (block.getType() == data.getMaterial()) {
+            if (!BlockMatcher.matches(wanted, BlockState.parse(block.getBlockData().getAsString()))) {
+                job.left++;
+            }
+            return false;
+        }
+        // Nửa trên cửa / đầu giường được đặt cùng ô chính
+        if (move.x() != 0 || move.y() != 0 || move.z() != 0) {
             return false;
         }
         Material item = data.getPlacementMaterial();

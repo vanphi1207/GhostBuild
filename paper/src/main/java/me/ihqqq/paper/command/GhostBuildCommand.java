@@ -23,10 +23,12 @@ public final class GhostBuildCommand {
     }
 
     public LiteralCommandNode<CommandSourceStack> node() {
+        CommandSuggestions tab = new CommandSuggestions(plugin);
         return Commands.literal("gb")
                 .then(use("list").executes(c -> player(c, PlacementController::list)))
                 .then(use("place")
                         .then(Commands.argument("id", StringArgumentType.word())
+                                .suggests(tab.owned())
                                 .executes(c -> player(c, (p, player) -> p.place(player, text(c, "id"), false)))
                                 .then(Commands.literal("new").executes(c -> player(c,
                                         (p, player) -> p.place(player, text(c, "id"), true))))))
@@ -53,6 +55,7 @@ public final class GhostBuildCommand {
                 .then(use("move")
                         .executes(c -> player(c, PlacementController::moveToTarget))
                         .then(Commands.argument("direction", StringArgumentType.word())
+                                .suggests(tab.fixed("north", "south", "east", "west", "up", "down"))
                                 .executes(c -> player(c, (p, player) -> p.move(player, text(c, "direction"), 1)))
                                 .then(Commands.argument("amount", IntegerArgumentType.integer(1, 64))
                                         .executes(c -> player(c, (p, player) -> p.move(player,
@@ -61,9 +64,11 @@ public final class GhostBuildCommand {
                 .then(use("rotate").executes(c -> player(c, PlacementController::rotate)))
                 .then(use("mirror")
                         .then(Commands.argument("axis", StringArgumentType.word())
+                                .suggests(tab.fixed("x", "z", "none"))
                                 .executes(c -> player(c, (p, player) -> p.mirror(player, text(c, "axis"))))))
                 .then(use("layer")
                         .then(Commands.argument("value", StringArgumentType.word())
+                                .suggests(tab.fixed("up", "down", "all"))
                                 .executes(c -> player(c, (p, player) -> p.layer(player, text(c, "value"))))))
                 .then(Commands.literal("admin")
                         .requires(s -> s.getSender().hasPermission("ghostbuild.admin"))
@@ -77,13 +82,16 @@ public final class GhostBuildCommand {
                                                 }))))
                         .then(Commands.literal("info")
                                 .then(Commands.argument("id", StringArgumentType.word())
+                                        .suggests(tab.blueprints())
                                         .executes(c -> {
                                             plugin.importer().info(c.getSource().getSender(), text(c, "id"));
                                             return 1;
                                         })))
                         .then(Commands.literal("usage")
                                 .then(Commands.argument("id", StringArgumentType.word())
+                                        .suggests(tab.blueprints())
                                         .then(Commands.argument("value", StringArgumentType.word())
+                                                .suggests(tab.fixed("unlimited", "default"))
                                                 .executes(c -> {
                                                     plugin.grants().usage(c.getSource().getSender(),
                                                             text(c, "id"), text(c, "value"));
@@ -91,7 +99,9 @@ public final class GhostBuildCommand {
                                                 }))))
                         .then(Commands.literal("give")
                                 .then(Commands.argument("player", StringArgumentType.word())
+                                        .suggests(tab.players())
                                         .then(Commands.argument("id", StringArgumentType.word())
+                                                .suggests(tab.blueprints())
                                                 .executes(c -> {
                                                     plugin.grants().give(c.getSource().getSender(),
                                                             text(c, "player"), text(c, "id"), null);
@@ -106,7 +116,9 @@ public final class GhostBuildCommand {
                                                         })))))
                         .then(Commands.literal("revoke")
                                 .then(Commands.argument("player", StringArgumentType.word())
+                                        .suggests(tab.players())
                                         .then(Commands.argument("id", StringArgumentType.word())
+                                                .suggests(tab.blueprints())
                                                 .executes(c -> {
                                                     plugin.grants().revoke(c.getSource().getSender(),
                                                             text(c, "player"), text(c, "id"));

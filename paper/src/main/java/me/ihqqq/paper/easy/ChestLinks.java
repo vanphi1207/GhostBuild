@@ -40,6 +40,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
+import java.util.function.ToIntFunction;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -263,13 +264,18 @@ public final class ChestLinks implements Listener {
         return settings.get().allowUnsupported();
     }
 
-    /** Số vật phẩm thường trong các rương, để hiện ở danh sách vật liệu. */
-    public int count(Player player, Material material) {
-        int total = 0;
-        for (Inventory inventory : usable(player)) {
-            total += countIn(inventory, material);
-        }
-        return total;
+    /**
+     * Bộ đếm vật phẩm trong rương cho một lệnh: quyền mở rương chỉ hỏi một lần, dù đếm nhiều vật liệu.
+     */
+    public ToIntFunction<Material> counter(Player player) {
+        List<Inventory> sources = usable(player);
+        return material -> {
+            int total = 0;
+            for (Inventory inventory : sources) {
+                total += countIn(inventory, material);
+            }
+            return total;
+        };
     }
 
     static int countIn(Inventory inventory, Material material) {

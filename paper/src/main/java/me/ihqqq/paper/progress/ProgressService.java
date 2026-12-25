@@ -6,6 +6,7 @@ import me.ihqqq.core.model.BlockState;
 import me.ihqqq.core.model.Blueprint;
 import me.ihqqq.core.model.Vec3i;
 import me.ihqqq.core.service.BlockMatcher;
+import me.ihqqq.core.service.Cooldown;
 import me.ihqqq.core.service.MaterialUnits;
 import me.ihqqq.core.service.ProgressTracker;
 import me.ihqqq.core.service.ProgressTracker.Status;
@@ -33,7 +34,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
-import java.util.function.ToIntBiFunction;
+import java.util.function.Function;
+import java.util.function.ToIntFunction;
 
 public final class ProgressService {
 
@@ -75,10 +77,11 @@ public final class ProgressService {
         this.settings = settings;
     }
 
-    private ToIntBiFunction<Player, Material> stored = (player, material) -> 0;
+    private Function<Player, ToIntFunction<Material>> stored = player -> material -> 0;
+    private final Cooldown cooldown = new Cooldown(2000, System::nanoTime);
 
     /** Cách đếm vật phẩm trong rương liên kết. */
-    public void chestCounter(ToIntBiFunction<Player, Material> counter) {
+    public void chestCounter(Function<Player, ToIntFunction<Material>> counter) {
         stored = counter;
     }
 
@@ -242,7 +245,7 @@ public final class ProgressService {
 
     public void report(Player player) {
         Entry e = require(player);
-        if (e == null) {
+        if (e == null || !ready(player)) {
             return;
         }
         if (e.preview) {
@@ -272,9 +275,18 @@ public final class ProgressService {
         }
     }
 
+    /** Hai lệnh này duyệt cả công trình nên có chung thời gian chờ. */
+    private boolean ready(Player player) {
+        if (cooldown.tryUse(player.getUniqueId())) {
+            return true;
+        }
+        messages.get().send(player, "cooldown");
+        return false;
+    }
+
     public void materials(Player player, int page) {
         Entry e = require(player);
-        if (e == null) {
+        if (e == null || !ready(player)) {
             return;
         }
         Map<Material, int[]> totals = new EnumMap<>(Material.class);
@@ -302,11 +314,12 @@ public final class ProgressService {
         int current = Math.max(1, Math.min(page, pages));
         messages.get().send(player, "materials-title",
                 "page", Integer.toString(current), "pages", Integer.toString(pages));
+        ToIntFunction<Material> inChests = stored.apply(player);
         for (var row : rows.subList((current - 1) * PAGE, Math.min(rows.size(), current * PAGE))) {
             int remaining = row.getValue()[0] - row.getValue()[1];
             player.sendMessage(name(row.getKey()).append(messages.get().component("material-line",
                     "need", Integer.toString(remaining), "have", Integer.toString(carried(player, row.getKey())),
-                    "chest", Integer.toString(stored.applyAsInt(player, row.getKey())))));
+                    "chest", Integer.toString(inChests.applyAsInt(row.getKey())))));
         }
     }
 

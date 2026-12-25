@@ -1,5 +1,8 @@
 package me.ihqqq.paper;
 
+import java.util.concurrent.Executor;
+import me.ihqqq.core.port.OwnershipStore;
+import me.ihqqq.core.port.BlueprintRepository;
 import me.ihqqq.paper.easy.AutoBuildService;
 import me.ihqqq.paper.easy.EasyPlaceService;
 import me.ihqqq.core.config.AutoBuildSettings;
@@ -58,6 +61,7 @@ public final class GhostBuildPlugin extends JavaPlugin {
     private BlueprintCache cache;
     private BlueprintImporter importer;
     private PlacementController placements;
+    private JdbcStorage storage;
     private PacketCamera packetCamera;
     private AimSettings currentAim;
     private RenderSettings currentRender;
@@ -95,7 +99,7 @@ public final class GhostBuildPlugin extends JavaPlugin {
     private void start() throws IOException {
         Scheduler scheduler = new Scheduler(this);
         dataSource = openDatabase();
-        JdbcStorage storage = new JdbcStorage(dataSource);
+        storage = new JdbcStorage(dataSource);
         migrateYaml(storage);
         database = Executors.newSingleThreadExecutor(task -> new Thread(task, "GhostBuild-database"));
         importer = new BlueprintImporter(scheduler, storage,
@@ -116,7 +120,7 @@ public final class GhostBuildPlugin extends JavaPlugin {
         autoBuild = new AutoBuildService(scheduler, placements, chestLinks, floating, () -> messages,
                 () -> autoBuildSettings, () -> currentRender);
         getServer().getPluginManager().registerEvents(autoBuild, this);
-        placements.progress().chestCounter(chestLinks::count);
+        placements.progress().chestCounter(chestLinks::counter);
         getServer().getPluginManager().registerEvents(easyPlace, this);
         PlacementController controller = placements;
         Overview teleportCamera = new Overview(this, scheduler, () -> messages, controller::abortAim);
@@ -265,6 +269,18 @@ public final class GhostBuildPlugin extends JavaPlugin {
 
     private RenderSettings renderSettings() {
         return RenderSettings.read(getConfig()::get, getLogger()::warning);
+    }
+
+    public BlueprintRepository blueprints() {
+        return storage;
+    }
+
+    public OwnershipStore ownership() {
+        return storage;
+    }
+
+    public Executor databaseExecutor() {
+        return database;
     }
 
     public PlacementController placements() {

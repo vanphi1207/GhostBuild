@@ -9,6 +9,7 @@ import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.block.Action;
 import me.ihqqq.core.service.Aiming;
 import me.ihqqq.core.service.BoxMesher;
+import me.ihqqq.core.service.Cooldown;
 import me.ihqqq.core.config.OwnershipSettings;
 import me.ihqqq.core.config.AimSettings;
 import me.ihqqq.core.config.ProgressSettings;
@@ -80,6 +81,7 @@ public final class PlacementController implements Listener {
         private final Blueprint source;
         private Blueprint view;
         private int viewRevision;
+        private boolean transforming;
         private Set<BlockState> occluding;
         private Vec3i plannedAt;
         private boolean dirty = true;
@@ -117,6 +119,7 @@ public final class PlacementController implements Listener {
     private final BlockDisplayRenderer renderer;
     private final HologramEngine<BlockDisplayRenderer.Ghost> engine;
     private final Throttle throttle = new Throttle();
+    private final Cooldown turnCooldown = new Cooldown(500, System::nanoTime);
     private final ProgressService progress;
     private final ProtectionGuard protection;
     private final Map<UUID, Session> sessions = new HashMap<>();
@@ -734,28 +737,44 @@ public final class PlacementController implements Listener {
      * Trong lúc chờ, {@code view} là null và chưa có block nào được tính.
      */
     private void transform(UUID id, Session s) {
-        int revision = ++s.viewRevision;
+        s.viewRevision++;
         s.view = null;
+        // Đang có tác vụ thì không tạo thêm: nó sẽ tự chạy lại với hướng mới nhất
+        if (!s.transforming) {
+            runTransform(id, s);
+        }
+    }
+
+    private void runTransform(UUID id, Session s) {
+        s.transforming = true;
+        int revision = s.viewRevision;
         Transform transform = new Transform(s.placement.mirror(), s.placement.rotation());
         Blueprint source = s.source;
         scheduler.async(() -> {
+            Blueprint view;
             try {
-                Blueprint view = transform.apply(source);
-                scheduler.global(() -> {
-                    // Bỏ kết quả cũ nếu đã xoay tiếp hoặc hình chiếu đã bị gỡ
-                    if (sessions.get(id) != s || s.viewRevision != revision) {
-                        return;
-                    }
-                    s.occluding = view.palette().stream().filter(state -> {
-                        BlockData data = renderer.data(state);
-                        return data != null && data.getMaterial().isOccluding();
-                    }).collect(Collectors.toSet());
-                    s.view = view;
-                    s.dirty = true;
-                });
+                view = transform.apply(source);
             } catch (RuntimeException e) {
-                logger.log(Level.SEVERE, "Không xoay được " + s.placement.blueprintId(), e);
+                logger.log(Level.SEVERE, "Không xoay được công trình", e);
+                scheduler.global(() -> s.transforming = false);
+                return;
             }
+            scheduler.global(() -> {
+                s.transforming = false;
+                if (sessions.get(id) != s) {
+                    return;
+                }
+                if (s.viewRevision != revision) {
+                    runTransform(id, s);
+                    return;
+                }
+                s.occluding = view.palette().stream().filter(state -> {
+                    BlockData data = renderer.data(state);
+                    return data != null && data.getMaterial().isOccluding();
+                }).collect(Collectors.toSet());
+                s.view = view;
+                s.dirty = true;
+            });
         });
     }
 
@@ -824,9 +843,18 @@ public final class PlacementController implements Listener {
         changed(s);
     }
 
+    /** Sau khi chốt, mỗi lần xoay phải tính lại cả công trình. Đang ngắm thì chỉ khung đổi. */
+    private boolean mayTurn(Player player, Session s) {
+        if (s.aiming || turnCooldown.tryUse(player.getUniqueId())) {
+            return true;
+        }
+        messages.get().send(player, "cooldown");
+        return false;
+    }
+
     public void rotate(Player player) {
         Session s = movable(player);
-        if (s != null) {
+        if (s != null && mayTurn(player, s)) {
             Rotation next = Rotation.values()[(s.placement.rotation().ordinal() + 1) % 4];
             retransform(player, s, s.placement.mirror(), next);
         }
@@ -847,7 +875,9 @@ public final class PlacementController implements Listener {
             messages.get().send(player, "invalid-value");
             return;
         }
-        retransform(player, s, mirror, s.placement.rotation());
+        if (mayTurn(player, s)) {
+            retransform(player, s, mirror, s.placement.rotation());
+        }
     }
 
     /** Giữ tâm hình chiếu đứng yên khi xoay. */
