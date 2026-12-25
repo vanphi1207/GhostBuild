@@ -20,6 +20,7 @@ performance:
   placements:
     max-active-global: 30
     idle-timeout-minutes: 10
+    offline-keep-minutes: 1440 # giữ hình chiếu sau khi thoát; quá hạn xóa hẳn, 0 = thoát là xóa
   throttle:
     enabled: true
     slow-mspt: 40
@@ -52,6 +53,16 @@ easyplace:
   chest-radius: 16 # khoảng cách tối đa từ rương tới công trình
   max-chests: 6
   allow-unsupported: true # đặt cả block chưa có điểm tựa (đuốc, ray, cát...)
+
+autobuild: # /gb auto: tự xây từ rương đã liên kết bằng /gb chest
+  enabled: true
+  interval-ticks: 4 # mỗi người đặt 1 block mỗi 4 tick (5 block/giây)
+  max-blocks-per-tick: 4 # trần cho cả server
+  max-scan-per-tick: 200 # số ô được xét mỗi tick, chia cho mọi người
+  time-budget-ms: 1
+  retry-ticks: 40 # hết đồ thì bao lâu kiểm tra lại
+  particles: true # khói nhỏ
+  sound: true # tiếng "pup"
 
 aim: # xem trước khi đang chọn vị trí
   preview: shape # shape: đúng hình dạng công trình; outline: chỉ khung hộp (nhẹ nhất)

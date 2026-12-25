@@ -6,6 +6,7 @@ import me.ihqqq.core.model.Placement;
 import me.ihqqq.core.model.Vec3i;
 import me.ihqqq.core.port.BlueprintRepository;
 import me.ihqqq.core.port.OwnershipStore;
+import me.ihqqq.core.port.SessionStore;
 import me.ihqqq.core.transform.Mirror;
 import me.ihqqq.core.transform.Rotation;
 
@@ -27,7 +28,7 @@ import java.util.concurrent.ConcurrentSkipListMap;
  * SQL dùng chung cho SQLite và MySQL. Bản thiết kế được giữ trong RAM nên đọc trên luồng chính được;
  * mọi phương thức khác chặn luồng.
  */
-public final class JdbcStorage implements BlueprintRepository, OwnershipStore {
+public final class JdbcStorage implements BlueprintRepository, OwnershipStore, SessionStore {
 
     private static final int VERSION = 1;
 
@@ -43,6 +44,11 @@ public final class JdbcStorage implements BlueprintRepository, OwnershipStore {
             "CREATE TABLE IF NOT EXISTS gb_sites (player VARCHAR(36) NOT NULL, blueprint VARCHAR(32) NOT NULL, "
                     + "world VARCHAR(36) NOT NULL, x INT NOT NULL, y INT NOT NULL, z INT NOT NULL, "
                     + "mirror VARCHAR(8) NOT NULL, rotation VARCHAR(8) NOT NULL, PRIMARY KEY (player, blueprint))",
+            // Bảng mới, chỉ thêm nên không cần tăng phiên bản schema
+            "CREATE TABLE IF NOT EXISTS gb_sessions (player VARCHAR(36) PRIMARY KEY, blueprint VARCHAR(32) NOT NULL, "
+                    + "world VARCHAR(36) NOT NULL, x INT NOT NULL, y INT NOT NULL, z INT NOT NULL, "
+                    + "mirror VARCHAR(8) NOT NULL, rotation VARCHAR(8) NOT NULL, layer INT NOT NULL, "
+                    + "saved_at BIGINT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS gb_ledger (id VARCHAR(36) PRIMARY KEY, created BIGINT NOT NULL, "
                     + "type VARCHAR(16) NOT NULL, player VARCHAR(36) NOT NULL, other VARCHAR(36), "
                     + "blueprint VARCHAR(32) NOT NULL, amount DOUBLE NOT NULL, state VARCHAR(16) NOT NULL)"
@@ -150,6 +156,7 @@ public final class JdbcStorage implements BlueprintRepository, OwnershipStore {
                 return false;
             }
             update(c, "DELETE FROM gb_sites WHERE player = ? AND blueprint = ?", player.toString(), blueprintId);
+            update(c, "DELETE FROM gb_sessions WHERE player = ? AND blueprint = ?", player.toString(), blueprintId);
             log(c, "REVOKE", player, blueprintId, 0);
             return true;
         });
@@ -203,6 +210,45 @@ public final class JdbcStorage implements BlueprintRepository, OwnershipStore {
                         Mirror.valueOf(rows.getString("mirror")), Rotation.valueOf(rows.getString("rotation")), 0));
             }
         });
+    }
+
+    @Override
+    public void suspend(UUID player, Placement p, long now) {
+        transaction(c -> {
+            update(c, "DELETE FROM gb_sessions WHERE player = ?", player.toString());
+            update(c, "INSERT INTO gb_sessions VALUES (?,?,?,?,?,?,?,?,?,?)", player.toString(), p.blueprintId(),
+                    p.world().toString(), p.origin().x(), p.origin().y(), p.origin().z(),
+                    p.mirror().name(), p.rotation().name(), p.layer(), now);
+            return null;
+        });
+    }
+
+    @Override
+    public Optional<Saved> suspended(UUID player) {
+        return transaction(c -> {
+            try (PreparedStatement s = prepare(c, "SELECT * FROM gb_sessions WHERE player = ?", player.toString());
+                 ResultSet rows = s.executeQuery()) {
+                if (!rows.next()) {
+                    return Optional.empty();
+                }
+                Placement placement = new Placement(rows.getString("blueprint"),
+                        UUID.fromString(rows.getString("world")),
+                        new Vec3i(rows.getInt("x"), rows.getInt("y"), rows.getInt("z")),
+                        Mirror.valueOf(rows.getString("mirror")), Rotation.valueOf(rows.getString("rotation")),
+                        rows.getInt("layer"));
+                return Optional.of(new Saved(placement, rows.getLong("saved_at")));
+            }
+        });
+    }
+
+    @Override
+    public void discard(UUID player) {
+        transaction(c -> update(c, "DELETE FROM gb_sessions WHERE player = ?", player.toString()));
+    }
+
+    @Override
+    public void purge(long before) {
+        transaction(c -> update(c, "DELETE FROM gb_sessions WHERE saved_at <= ?", before));
     }
 
     private static void log(Connection c, String type, UUID player, String blueprintId, int uses)

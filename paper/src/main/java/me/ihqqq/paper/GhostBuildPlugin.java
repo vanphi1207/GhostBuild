@@ -1,6 +1,8 @@
 package me.ihqqq.paper;
 
+import me.ihqqq.paper.easy.AutoBuildService;
 import me.ihqqq.paper.easy.EasyPlaceService;
+import me.ihqqq.core.config.AutoBuildSettings;
 import me.ihqqq.paper.easy.FloatingBlocks;
 import me.ihqqq.paper.easy.ChestLinks;
 import me.ihqqq.core.config.AimSettings;
@@ -58,9 +60,12 @@ public final class GhostBuildPlugin extends JavaPlugin {
     private PlacementController placements;
     private PacketCamera packetCamera;
     private AimSettings currentAim;
+    private RenderSettings currentRender;
     private EasyPlaceSettings easyPlaceSettings;
     private EasyPlaceService easyPlace;
     private ChestLinks chestLinks;
+    private AutoBuildSettings autoBuildSettings;
+    private AutoBuildService autoBuild;
     private OwnershipSettings ownershipSettings;
     private GrantCommands grants;
     private HikariDataSource dataSource;
@@ -97,7 +102,8 @@ public final class GhostBuildPlugin extends JavaPlugin {
                 () -> importService, () -> cache, () -> messages, getLogger());
         placements = new PlacementController(scheduler, storage, () -> cache, () -> importService,
                 () -> messages, getLogger(), new BlockDisplayRenderer(this), renderSettings(), storage, database,
-                () -> ownershipSettings, progressSettings(), protectionGuard());
+                () -> ownershipSettings, progressSettings(), protectionGuard(), storage);
+        placements.configureOffline(offlineKeepMinutes());
         grants = new GrantCommands(storage, storage, placements, database, scheduler,
                 () -> messages, () -> ownershipSettings, getLogger());
         chestLinks = new ChestLinks(placements, () -> messages, () -> easyPlaceSettings);
@@ -105,6 +111,9 @@ public final class GhostBuildPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(floating, this);
         easyPlace = new EasyPlaceService(this, placements, chestLinks, floating, () -> messages,
                 () -> easyPlaceSettings);
+        autoBuild = new AutoBuildService(scheduler, placements, chestLinks, floating, () -> messages,
+                () -> autoBuildSettings, () -> currentRender);
+        getServer().getPluginManager().registerEvents(autoBuild, this);
         placements.progress().chestCounter(chestLinks::count);
         getServer().getPluginManager().registerEvents(easyPlace, this);
         PlacementController controller = placements;
@@ -122,6 +131,9 @@ public final class GhostBuildPlugin extends JavaPlugin {
         placements.configureAim(aimSettings());
         scheduler.repeating(placements::tick);
         scheduler.repeating(easyPlace::tick);
+        scheduler.repeating(autoBuild::tick);
+        // Plugin được nạp lại khi đang có người chơi
+        getServer().getOnlinePlayers().forEach(placements::resume);
     }
 
     private HikariDataSource openDatabase() {
@@ -196,7 +208,9 @@ public final class GhostBuildPlugin extends JavaPlugin {
         text.setDefaults(YamlConfiguration.loadConfiguration(
                 new InputStreamReader(Objects.requireNonNull(getResource(langPath)), StandardCharsets.UTF_8)));
         messages = new Messages(text);
+        currentRender = renderSettings();
         easyPlaceSettings = EasyPlaceSettings.read(getConfig()::get, getLogger()::warning);
+        autoBuildSettings = AutoBuildSettings.read(getConfig()::get, getLogger()::warning);
         ownershipSettings = OwnershipSettings.read(getConfig()::get, getLogger()::warning);
         importService = new ImportService(settings, schematicDirectory(), new WorldEditSchematicLoader());
         cache = new BlueprintCache(settings.cacheSize(),
@@ -205,7 +219,12 @@ public final class GhostBuildPlugin extends JavaPlugin {
             placements.configure(renderSettings());
             placements.configureAim(aimSettings());
             placements.configureProgress(progressSettings());
+            placements.configureOffline(offlineKeepMinutes());
         }
+    }
+
+    public AutoBuildService autoBuild() {
+        return autoBuild;
     }
 
     public EasyPlaceService easyPlace() {
@@ -226,6 +245,10 @@ public final class GhostBuildPlugin extends JavaPlugin {
             checks.add(new GriefPreventionCheck());
         }
         return new ProtectionGuard(checks, () -> getConfig().getBoolean("protection.enabled", true), getLogger());
+    }
+
+    private int offlineKeepMinutes() {
+        return getConfig().getInt("performance.placements.offline-keep-minutes");
     }
 
     private ProgressSettings progressSettings() {

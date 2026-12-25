@@ -118,6 +118,12 @@ public final class ProgressService {
         }
     }
 
+    /** true nếu công trình của người này đã xây xong. */
+    public boolean completed(UUID player) {
+        Entry e = entries.get(player);
+        return e != null && !e.preview && e.tracker != null && e.tracker.complete();
+    }
+
     public void clear() {
         List.copyOf(entries.keySet()).forEach(this::remove);
     }

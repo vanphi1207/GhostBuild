@@ -66,6 +66,19 @@ class JdbcStorageTest {
     }
 
     @Test
+    void suspendedPlacementSurvivesRestartUntilPurged() {
+        Placement placement = SITE.withLayer(Placement.ALL_LAYERS);
+        storage.suspend(A, SITE, 500);
+        storage.suspend(A, placement, 1000);
+        JdbcStorage reopened = new JdbcStorage(source);
+        assertEquals(placement, reopened.suspended(A).orElseThrow().placement());
+        reopened.purge(999);
+        assertTrue(reopened.suspended(A).isPresent());
+        reopened.purge(1000);
+        assertTrue(reopened.suspended(A).isEmpty());
+    }
+
+    @Test
     void blueprintsSurviveRestart() {
         BlueprintInfo info = new BlueprintInfo("house", "a.schem", new Vec3i(1, 2, 3), 4);
         storage.save(info);

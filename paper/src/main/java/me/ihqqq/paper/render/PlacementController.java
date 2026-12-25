@@ -20,6 +20,8 @@ import me.ihqqq.core.model.Box;
 import me.ihqqq.core.model.Placement;
 import me.ihqqq.core.model.UsagePolicy;
 import me.ihqqq.core.port.OwnershipStore;
+import me.ihqqq.core.port.SessionStore;
+import me.ihqqq.core.service.ResumeRules;
 import me.ihqqq.core.service.AccessService;
 import me.ihqqq.core.model.Vec3i;
 import me.ihqqq.core.port.BlueprintRepository;
@@ -47,6 +49,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.util.Vector;
 
@@ -119,6 +122,9 @@ public final class PlacementController implements Listener {
     private final Map<UUID, Session> sessions = new HashMap<>();
     private final Map<UUID, String> loading = new HashMap<>();
     private final OwnershipStore store;
+    private final SessionStore suspended;
+    /** 0 là thoát ra thì xóa luôn. */
+    private int keepMinutes;
     private final Executor db;
     private final AccessService access;
     private final Supplier<OwnershipSettings> ownershipSettings;
@@ -132,7 +138,9 @@ public final class PlacementController implements Listener {
                                BlockDisplayRenderer renderer, RenderSettings settings,
                                OwnershipStore store, Executor db,
                                Supplier<OwnershipSettings> ownershipSettings,
-                               ProgressSettings progressSettings, ProtectionGuard protection) {
+                               ProgressSettings progressSettings, ProtectionGuard protection,
+                               SessionStore suspended) {
+        this.suspended = suspended;
         this.protection = protection;
         this.store = store;
         this.access = new AccessService(store);
@@ -164,6 +172,10 @@ public final class PlacementController implements Listener {
         progress.configure(value);
     }
 
+    public void configureOffline(int minutes) {
+        keepMinutes = Math.max(0, minutes);
+    }
+
     public void configureAim(AimSettings value) {
         aimSettings = value;
         sessions.values().forEach(s -> s.boxes = null);
@@ -189,6 +201,11 @@ public final class PlacementController implements Listener {
         // Giải phóng schematic không còn dùng kể cả khi không ai đụng tới cache (P9)
         if (ticks % 1200 == 0) {
             cache.get().evictExpired();
+        }
+        // Mỗi 10 phút xóa hẳn những hình chiếu cất quá hạn
+        if (ticks % 12_000 == 1) {
+            long before = System.currentTimeMillis() - keepMinutes * 60_000L;
+            write("xóa hình chiếu quá hạn", () -> suspended.purge(before));
         }
         if (ticks % 2 == 0) {
             sessions.forEach((id, s) -> {
@@ -318,7 +335,9 @@ public final class PlacementController implements Listener {
     private record Lookup(Optional<AccessService.Access> access, Optional<Placement> site) {
     }
 
-    private record Start(Placement placement, boolean limited, boolean preview, boolean viaPermission) {
+    /** @param resume hiện lại hình chiếu đã cất, không bắt ngắm lại */
+    private record Start(Placement placement, boolean limited, boolean preview, boolean viaPermission,
+                         boolean resume) {
     }
 
     /** @param fresh bỏ vị trí đã xác nhận và xem trước chỗ mới */
@@ -365,13 +384,14 @@ public final class PlacementController implements Listener {
         Placement here = new Placement(info.id(), player.getWorld().getUID(), target(player),
                 Mirror.NONE, Rotation.NONE, 0);
         if (granted != null && granted.remaining() < 0) {
-            start = new Start(here, false, false, granted.viaPermission());
+            start = new Start(here, false, false, granted.viaPermission(), false);
         } else if (granted != null && !fresh && lookup.site().isPresent()) {
-            start = new Start(lookup.site().get(), true, false, granted.viaPermission());
+            start = new Start(lookup.site().get(), true, false, granted.viaPermission(), false);
         } else if (granted != null && granted.remaining() > 0) {
-            start = new Start(here.withLayer(Placement.ALL_LAYERS), true, true, granted.viaPermission());
+            start = new Start(here.withLayer(Placement.ALL_LAYERS), true, true, granted.viaPermission(),
+                    false);
         } else if (admin) {
-            start = new Start(here, false, false, false);
+            start = new Start(here, false, false, false, false);
         } else {
             refusal = granted == null ? "not-owned" : "no-uses";
         }
@@ -428,11 +448,13 @@ public final class PlacementController implements Listener {
             return;
         }
         // Vị trí đã chốt từ trước vẫn phải kiểm tra lại, vùng bảo vệ có thể đã đổi
-        boolean restored = start.limited() && !start.preview();
+        boolean restored = start.resume() || (start.limited() && !start.preview());
         if (restored && !allowed(player, start.placement(), source)) {
             return;
         }
         drop(id);
+        // Đã có hình chiếu đang dùng thì bản cất không còn giá trị
+        write("bỏ hình chiếu đã cất", () -> suspended.discard(id));
         Session session = new Session(start.placement(), source);
         session.limited = start.limited();
         session.preview = start.preview();
@@ -443,7 +465,11 @@ public final class PlacementController implements Listener {
         // Đang ngắm thì chưa cần xoay, lúc chốt mới tính
         if (restored) {
             transform(id, session);
-            announce(player, session);
+            if (start.resume() && !start.preview()) {
+                messages.get().send(player, "resumed", "id", session.placement.blueprintId());
+            } else {
+                announce(player, session);
+            }
         } else {
             startAiming(player, session);
         }
@@ -750,6 +776,9 @@ public final class PlacementController implements Listener {
     }
 
     public void remove(Player player) {
+        // Kể cả khi chưa hiện lại được, người chơi vẫn gỡ hẳn được
+        UUID owner = player.getUniqueId();
+        write("bỏ hình chiếu đã cất", () -> suspended.discard(owner));
         if (require(player) != null) {
             drop(player.getUniqueId());
             messages.get().send(player, "removed");
@@ -910,6 +939,19 @@ public final class PlacementController implements Listener {
         return Optional.of(new Build(s.view, s.placement.world(), s.placement.origin(), s.placement.layer()));
     }
 
+    /** Người này còn hình chiếu hay không (kể cả đang ngắm hoặc đang xoay). */
+    public boolean active(UUID id) {
+        return sessions.containsKey(id);
+    }
+
+    /** Đang được tự động xây thì không tính là bỏ không. */
+    public void touch(UUID id) {
+        Session s = sessions.get(id);
+        if (s != null) {
+            s.lastActive = System.nanoTime();
+        }
+    }
+
     public String[] stats() {
         return new String[]{
                 "placements", Integer.toString(sessions.size()),
@@ -919,7 +961,102 @@ public final class PlacementController implements Listener {
                 "state", throttle.state().name()};
     }
 
+    private void write(String action, Runnable work) {
+        db.execute(() -> {
+            try {
+                work.run();
+            } catch (RuntimeException e) {
+                logger.log(Level.SEVERE, "Không " + action + " được", e);
+            }
+        });
+    }
+
+    /** Cất vị trí đã chọn. Đang ngắm lần đầu thì chưa có gì để cất. */
+    private void suspend(UUID id) {
+        Session s = sessions.get(id);
+        if (s == null || keepMinutes == 0) {
+            return;
+        }
+        Placement placement = s.aiming ? s.previous : s.placement;
+        // Đã xây xong thì không cất, kẻo mỗi lần vào lại BuildCompletedEvent bắn thêm một lần
+        if (placement == null || progress.completed(id)) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        write("cất hình chiếu", () -> suspended.suspend(id, placement, now));
+    }
+
+    private record Resume(SessionStore.Saved saved, Optional<AccessService.Access> access,
+                          Optional<Placement> site) {
+    }
+
+    /** Hiện lại hình chiếu đã cất, sau khi kiểm tra hạn và quyền hiện tại. */
+    public void resume(Player player) {
+        UUID id = player.getUniqueId();
+        boolean admin = player.hasPermission("ghostbuild.admin");
+        Set<String> permitted = admin ? Set.of() : repository.all().stream()
+                .filter(info -> player.hasPermission(info.permission()))
+                .map(BlueprintInfo::id)
+                .collect(Collectors.toSet());
+        UsagePolicy fallback = ownershipSettings.get().usage();
+        int keep = keepMinutes;
+        CompletableFuture.supplyAsync(() -> {
+            SessionStore.Saved saved = suspended.suspended(id).orElse(null);
+            if (saved == null) {
+                return null;
+            }
+            String blueprint = saved.placement().blueprintId();
+            BlueprintInfo info = repository.find(blueprint).orElse(null);
+            if (info == null || ResumeRules.expired(saved.savedAt(), System.currentTimeMillis(), keep)) {
+                suspended.discard(id);
+                return null;
+            }
+            return new Resume(saved, access.resolve(id, blueprint, permitted.contains(blueprint),
+                    info.usage(fallback)), store.site(id, blueprint));
+        }, db).whenComplete((found, error) -> scheduler.global(() -> {
+            if (error != null) {
+                logger.log(Level.SEVERE, "Không đọc được hình chiếu đã cất", error);
+                send(id, "database-error");
+            } else if (found != null) {
+                resume(id, found);
+            }
+        }));
+    }
+
+    private void resume(UUID id, Resume found) {
+        Player player = Bukkit.getPlayer(id);
+        // Người chơi đã tự đặt cái khác trong lúc chờ database
+        if (player == null || sessions.containsKey(id) || loading.containsKey(id)) {
+            return;
+        }
+        Placement saved = found.saved().placement();
+        BlueprintInfo info = repository.find(saved.blueprintId()).orElse(null);
+        // World chưa nạp thì giữ lại, thử ở lần vào sau
+        if (info == null || Bukkit.getWorld(saved.world()) == null) {
+            return;
+        }
+        AccessService.Access granted = found.access().orElse(null);
+        var mode = ResumeRules.decide(saved, granted, found.site(),
+                player.hasPermission("ghostbuild.admin")).orElse(null);
+        if (mode == null) {
+            write("bỏ hình chiếu đã cất", () -> suspended.discard(id));
+            messages.get().send(player, "not-owned");
+            return;
+        }
+        if (sessions.size() + loading.size() >= settings.maxActivePlacements()) {
+            messages.get().send(player, "server-busy");
+            return;
+        }
+        boolean preview = mode == ResumeRules.Mode.PREVIEW;
+        loading.put(id, info.id());
+        load(id, info, new Start(preview ? saved.withLayer(Placement.ALL_LAYERS) : saved,
+                mode != ResumeRules.Mode.UNLIMITED, preview,
+                granted != null && granted.viaPermission(), true));
+    }
+
     public void shutdown() {
+        // Tắt server hoặc reload plugin cũng cất như khi thoát
+        List.copyOf(sessions.keySet()).forEach(this::suspend);
         loading.clear();
         sessions.values().forEach(PlacementController::removeOutline);
         if (overview != null) {
@@ -947,7 +1084,13 @@ public final class PlacementController implements Listener {
     }
 
     @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+        resume(event.getPlayer());
+    }
+
+    @EventHandler
     public void onQuit(PlayerQuitEvent event) {
+        suspend(event.getPlayer().getUniqueId());
         drop(event.getPlayer().getUniqueId());
     }
 

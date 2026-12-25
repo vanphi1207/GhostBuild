@@ -15,12 +15,14 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -92,27 +94,57 @@ public final class ChestLinks {
 
     /** Kho đồ của các rương đang dùng được: gần công trình, đã nạp, không khóa, được phép mở. */
     List<Inventory> usable(Player player) {
-        List<Inventory> result = new ArrayList<>();
+        return inventories(player, permitted(player));
+    }
+
+    /** Vị trí các rương liên kết hiện được phép mở. Có phát event hỏi quyền nên đừng gọi mỗi tick. */
+    List<Location> permitted(Player player) {
+        List<Location> result = new ArrayList<>();
         var build = placements.build(player.getUniqueId()).orElse(null);
         if (build == null || !settings.get().chests()) {
             return result;
         }
         for (Location location : links.getOrDefault(player.getUniqueId(), Set.of())) {
-            if (!player.getWorld().equals(location.getWorld())
-                    || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)) {
-                continue;
-            }
-            Block block = location.getBlock();
-            if (block.getState() instanceof Container && near(block, build) && canOpen(player, block)
-                    && block.getState() instanceof Container container) {
-                Inventory inventory = container.getInventory();
-                // Hai nửa rương đôi trả về cùng một kho
-                if (!result.contains(inventory)) {
-                    result.add(inventory);
-                }
+            Container container = loaded(player, location);
+            if (container != null && near(location.getBlock(), build) && canOpen(player, location.getBlock())) {
+                result.add(location);
             }
         }
         return result;
+    }
+
+    /** Đọc kho đồ ngay lúc này; không được giữ lại qua tick khác. */
+    List<Inventory> inventories(Player player, List<Location> allowed) {
+        List<Inventory> result = new ArrayList<>();
+        Set<Location> seen = new HashSet<>();
+        Set<Location> linked = links.getOrDefault(player.getUniqueId(), Set.of());
+        for (Location location : allowed) {
+            Container container = linked.contains(location) ? loaded(player, location) : null;
+            if (container == null || container.isLocked()) {
+                continue;
+            }
+            Inventory inventory = container.getInventory();
+            // Hai nửa rương đôi là cùng một kho, đếm hai lần sẽ cho đặt thiếu vật liệu
+            Location key = inventory instanceof DoubleChestInventory pair
+                    ? pair.getLeftSide().getLocation() : location;
+            if (seen.add(key)) {
+                result.add(inventory);
+            }
+        }
+        return result;
+    }
+
+    private static Container loaded(Player player, Location location) {
+        if (!player.getWorld().equals(location.getWorld())
+                || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)) {
+            return null;
+        }
+        // false: không chụp bản sao toàn bộ dữ liệu rương
+        return location.getBlock().getState(false) instanceof Container container ? container : null;
+    }
+
+    boolean allowUnsupported() {
+        return settings.get().allowUnsupported();
     }
 
     /** Số vật phẩm thường trong các rương, để hiện ở danh sách vật liệu. */

@@ -4,8 +4,6 @@ import me.ihqqq.core.config.EasyPlaceSettings;
 import me.ihqqq.core.model.BlockState;
 import me.ihqqq.core.model.Placement;
 import me.ihqqq.core.model.Vec3i;
-import me.ihqqq.core.service.MaterialUnits;
-import me.ihqqq.core.service.PlaceRules;
 import me.ihqqq.paper.Messages;
 import me.ihqqq.paper.render.PlacementController;
 import io.papermc.paper.event.player.PrePlayerAttackEntityEvent;
@@ -13,24 +11,18 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
-import org.bukkit.Material;
-import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Interaction;
-import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
-import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
-import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
@@ -52,7 +44,7 @@ public final class EasyPlaceService implements Listener {
 
     private final PlacementController placements;
     private final ChestLinks chests;
-    private final FloatingBlocks floating;
+    private final BlockPlacer placer;
     private final Supplier<Messages> messages;
     private final Supplier<EasyPlaceSettings> settings;
     private final Set<UUID> enabled = new HashSet<>();
@@ -68,7 +60,7 @@ public final class EasyPlaceService implements Listener {
         this.plugin = plugin;
         this.placements = placements;
         this.chests = chests;
-        this.floating = floating;
+        this.placer = new BlockPlacer(floating);
         this.messages = messages;
         this.settings = settings;
     }
@@ -251,83 +243,21 @@ public final class EasyPlaceService implements Listener {
         return nearest;
     }
 
-    /** Block mong muốn tại vị trí trong thế giới, null nếu ngoài công trình hoặc là không khí. */
     private static BlockState target(PlacementController.Build build, Vec3i p) {
-        Vec3i o = build.origin();
-        Vec3i size = build.view().size();
-        int x = p.x() - o.x();
-        int y = p.y() - o.y();
-        int z = p.z() - o.z();
-        if (x < 0 || y < 0 || z < 0 || x >= size.x() || y >= size.y() || z >= size.z()) {
-            return null;
-        }
-        BlockState state = build.view().get(x, y, z);
-        return state.isAir() ? null : state;
-    }
-
-    private record Part(Block block, BlockData data) {
+        return BlockPlacer.target(build, p);
     }
 
     private void place(Player player, PlacementController.Build build, Vec3i cell) {
-        Vec3i move = PlaceRules.toPrimary(target(build, cell));
-        Vec3i primary = new Vec3i(cell.x() + move.x(), cell.y() + move.y(), cell.z() + move.z());
-        BlockState wanted = target(build, primary);
-        BlockState clean = wanted == null ? null : PlaceRules.placeable(wanted).orElse(null);
-        if (clean == null) {
-            tell(player, "easy-manual");
+        var result = placer.prepare(player.getWorld(), build, cell);
+        var plan = result.plan();
+        if (plan == null) {
+            if (result.problem() != null) {
+                tell(player, result.problem());
+            }
             return;
         }
-        List<BlockState> states = new ArrayList<>(List.of(clean));
-        List<Vec3i> positions = new ArrayList<>(List.of(primary));
-        var second = PlaceRules.secondary(wanted);
-        if (second.isPresent()) {
-            Vec3i offset = second.get();
-            Vec3i other = new Vec3i(primary.x() + offset.x(), primary.y() + offset.y(), primary.z() + offset.z());
-            BlockState otherState = target(build, other);
-            BlockState otherClean = otherState == null ? null : PlaceRules.placeable(otherState).orElse(null);
-            if (otherClean == null) {
-                tell(player, "easy-manual");
-                return;
-            }
-            states.add(otherClean);
-            positions.add(other);
-        }
-        World world = player.getWorld();
-        List<Part> parts = new ArrayList<>();
-        for (int i = 0; i < states.size(); i++) {
-            Vec3i p = positions.get(i);
-            if (p.y() < world.getMinHeight() || p.y() >= world.getMaxHeight()) {
-                return;
-            }
-            Block block = world.getBlockAt(p.x(), p.y(), p.z());
-            if (!block.isReplaceable() || !world.getWorldBorder().isInside(block.getLocation())) {
-                tell(player, "easy-blocked");
-                return;
-            }
-            BlockData data;
-            try {
-                data = Bukkit.createBlockData(states.get(i).asString());
-            } catch (IllegalArgumentException e) {
-                tell(player, "easy-manual");
-                return;
-            }
-            if (data.getMaterial().isSolid() && !world.getNearbyEntities(BoundingBox.of(block),
-                    entity -> entity instanceof LivingEntity).isEmpty()) {
-                tell(player, "easy-blocked");
-                return;
-            }
-            parts.add(new Part(block, data));
-        }
-        Part first = parts.get(0);
-        boolean unsupported = !FloatingBlocks.supported(first.block(), first.data());
-        if (unsupported && !settings.get().allowUnsupported()) {
+        if (!plan.supported() && !settings.get().allowUnsupported()) {
             tell(player, "easy-support");
-            return;
-        }
-        Material item = first.data().getPlacementMaterial();
-        int units = MaterialUnits.of(wanted);
-        if (item.isAir() || !item.isItem() || units <= 0) {
-            tell(player, "easy-manual");
             return;
         }
         boolean free = player.getGameMode() == GameMode.CREATIVE;
@@ -335,76 +265,22 @@ public final class EasyPlaceService implements Listener {
         if (!free) {
             sources.add(player.getInventory());
             sources.addAll(chests.usable(player));
-            if (available(sources, item) < units) {
-                player.sendActionBar(messages.get().component("easy-missing", "count", Integer.toString(units))
-                        .append(Component.space()).append(Component.translatable(item.translationKey())));
+            if (BlockPlacer.available(sources, plan.item()) < plan.units()) {
+                player.sendActionBar(messages.get().component("easy-missing", "count", Integer.toString(plan.units()))
+                        .append(Component.space()).append(Component.translatable(plan.item().translationKey())));
                 return;
             }
         }
-        if (!apply(player, parts, item, unsupported)) {
+        if (!placer.apply(player, plan)) {
             tell(player, "easy-denied");
             return;
         }
         if (!free) {
-            take(sources, item, units);
+            BlockPlacer.take(sources, plan.item(), plan.units());
         }
         player.swingMainHand();
-        world.playSound(first.block().getLocation(), first.data().getSoundGroup().getPlaceSound(), 1, 1);
-    }
-
-    /** Đặt rồi phát BlockPlaceEvent để plugin bảo vệ và ghi log xử lý; bị hủy thì trả lại như cũ. */
-    private boolean apply(Player player, List<Part> parts, Material item, boolean unsupported) {
-        List<org.bukkit.block.BlockState> before = parts.stream().map(part -> part.block().getState()).toList();
-        // Đăng ký giữ trước khi đặt, để không rơi ngay trong lúc đặt
-        if (unsupported) {
-            parts.forEach(part -> floating.hold(part.block(), part.data().getMaterial()));
-        }
-        for (int i = 0; i < parts.size(); i++) {
-            // Chỉ cập nhật vật lý khi đặt ô cuối, để nửa dưới cửa không tự vỡ
-            parts.get(i).block().setBlockData(parts.get(i).data(), !unsupported && i == parts.size() - 1);
-        }
-        boolean allowed = true;
-        for (int i = 0; i < parts.size() && allowed; i++) {
-            Block block = parts.get(i).block();
-            BlockPlaceEvent event = new BlockPlaceEvent(block, before.get(i),
-                    block.getRelative(org.bukkit.block.BlockFace.DOWN), new ItemStack(item), player, true,
-                    EquipmentSlot.HAND);
-            Bukkit.getPluginManager().callEvent(event);
-            allowed = !event.isCancelled() && event.canBuild();
-        }
-        if (!allowed) {
-            parts.forEach(part -> floating.release(part.block()));
-            before.forEach(state -> state.update(true, false));
-            return false;
-        }
-        // BlockPlaceEvent ở trên đã xóa đánh dấu (FloatingBlocks.onPlace) nên ghi lại
-        if (unsupported) {
-            parts.forEach(part -> floating.hold(part.block(), part.data().getMaterial()));
-        }
-        return true;
-    }
-
-    private static int available(List<Inventory> sources, Material item) {
-        int total = 0;
-        for (Inventory inventory : sources) {
-            total += ChestLinks.countIn(inventory, item);
-        }
-        return total;
-    }
-
-    private static void take(List<Inventory> sources, Material item, int units) {
-        for (Inventory inventory : sources) {
-            ItemStack[] contents = inventory.getStorageContents();
-            for (int i = 0; i < contents.length && units > 0; i++) {
-                if (ChestLinks.plain(contents[i], item)) {
-                    int used = Math.min(units, contents[i].getAmount());
-                    ItemStack rest = contents[i].clone();
-                    rest.setAmount(rest.getAmount() - used);
-                    inventory.setItem(i, rest.getAmount() == 0 ? null : rest);
-                    units -= used;
-                }
-            }
-        }
+        Block placed = plan.first().block();
+        placed.getWorld().playSound(placed.getLocation(), plan.first().data().getSoundGroup().getPlaceSound(), 1, 1);
     }
 
     private void tell(Player player, String key) {

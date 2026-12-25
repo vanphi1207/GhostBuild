@@ -13,6 +13,8 @@ permissions:
     default: true
   ghostbuild.easyplace:
     default: true
+  ghostbuild.autobuild:
+    default: true
   ghostbuild.bypass.protection:
     default: op
   ghostbuild.admin:
