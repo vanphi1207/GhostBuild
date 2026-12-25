@@ -112,7 +112,8 @@ public final class GhostBuildPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(teleportCamera, this);
         // Chỉ nạp lớp dùng PacketEvents khi plugin đó có mặt
         if (getServer().getPluginManager().isPluginEnabled("packetevents")) {
-            packetCamera = new PacketCamera(scheduler, () -> messages, controller::confirm, controller::abortAim);
+            packetCamera = new PacketCamera(scheduler, () -> messages, controller::confirm, controller::abortAim,
+                    controller::rotateAim);
             packetCamera.register();
             getServer().getPluginManager().registerEvents(packetCamera, this);
         }

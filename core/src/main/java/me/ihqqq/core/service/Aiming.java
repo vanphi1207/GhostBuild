@@ -23,6 +23,19 @@ public final class Aiming {
         return new String[]{"south", "west", "north", "east"}[Math.floorMod(Math.round(yaw / 90f), 4)];
     }
 
+    private static final double CLOSEST = 3;
+
+    /**
+     * Quãng camera tiến (dương) hoặc lùi (âm) cho một nấc lăn chuột. Càng gần mục tiêu bước càng nhỏ
+     * để canh từng block.
+     *
+     * @param distance khoảng cách tới block đang nhìn
+     */
+    public static double zoomStep(double distance, boolean in) {
+        double step = Math.max(1, Math.min(6, distance * 0.3));
+        return in ? Math.max(0, Math.min(step, distance - CLOSEST)) : -step;
+    }
+
     /** @param facing north, south, east hoặc west */
     public static Vec3i origin(Vec3i target, Vec3i size, String facing) {
         int centeredX = target.x() - size.x() / 2;

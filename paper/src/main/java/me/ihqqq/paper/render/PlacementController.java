@@ -629,8 +629,15 @@ public final class PlacementController implements Listener {
         if (s != null && event.getPlayer().isSneaking()) {
             event.setCancelled(true);
             int delta = Math.floorMod(event.getNewSlot() - event.getPreviousSlot(), 9);
-            int turns = delta <= 4 ? 1 : 3;
-            retransform(event.getPlayer(), s, s.placement.mirror(),
+            rotateAim(event.getPlayer(), delta <= 4 ? 1 : 3);
+        }
+    }
+
+    /** Xoay công trình đang ngắm theo số phần tư vòng. */
+    public void rotateAim(Player player, int turns) {
+        Session s = aiming(player);
+        if (s != null) {
+            retransform(player, s, s.placement.mirror(),
                     Rotation.values()[(s.placement.rotation().ordinal() + turns) % 4]);
         }
     }

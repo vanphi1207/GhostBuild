@@ -1,5 +1,15 @@
 package me.ihqqq.paper.render;
 
+import java.util.function.ObjIntConsumer;
+import org.bukkit.util.Vector;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.NamespacedKey;
+import org.bukkit.Material;
+import me.ihqqq.core.service.Aiming;
+import io.github.retrooper.packetevents.util.SpigotConversionUtil;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetSlot;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerHeldItemChange;
+import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientHeldItemChange;
 import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.event.PacketListener;
 import com.github.retrooper.packetevents.event.PacketListenerCommon;
@@ -49,7 +59,7 @@ import java.util.function.Supplier;
  */
 public final class PacketCamera implements AimCamera, PacketListener, Listener {
 
-    private static final double LEASH = 24;
+    private static final double LEASH = 48;
     private static final double EYE_HEIGHT = 1.62;
     private static final long COMBAT_MILLIS = 10_000;
 
@@ -64,6 +74,9 @@ public final class PacketCamera implements AimCamera, PacketListener, Listener {
         private final Set<Integer> teleports = ConcurrentHashMap.newKeySet();
         /** Một cú bấm sinh nhiều gói (dùng rồi vung tay); chỉ lấy quyết định đầu tiên. */
         private final AtomicBoolean decided = new AtomicBoolean();
+        /** Ô đồ đang chọn lúc bắt đầu; client luôn được đưa về ô này. */
+        private int slot;
+        private int refresh;
 
         private Cam(Location vantage) {
             this.vantage = vantage;
@@ -76,6 +89,7 @@ public final class PacketCamera implements AimCamera, PacketListener, Listener {
     private final Supplier<Messages> messages;
     private final Consumer<Player> lock;
     private final Consumer<Player> cancel;
+    private final ObjIntConsumer<Player> rotate;
     private final Map<UUID, Cam> cams = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastHurt = new ConcurrentHashMap<>();
     /** Số âm để không trùng với teleport id của server. */
@@ -84,7 +98,8 @@ public final class PacketCamera implements AimCamera, PacketListener, Listener {
     private boolean ending;
 
     public PacketCamera(Scheduler scheduler, Supplier<Messages> messages, Consumer<Player> lock,
-                        Consumer<Player> cancel) {
+                        Consumer<Player> cancel, ObjIntConsumer<Player> rotate) {
+        this.rotate = rotate;
         this.scheduler = scheduler;
         this.messages = messages;
         this.lock = lock;
@@ -121,22 +136,60 @@ public final class PacketCamera implements AimCamera, PacketListener, Listener {
             return;
         }
         Cam cam = new Cam(vantage);
+        cam.slot = player.getInventory().getHeldItemSlot();
         cams.put(player.getUniqueId(), cam);
-        move(player, cam);
+        move(player, cam, vantage);
+        hideHands(player);
         messages.get().send(player, "overview-packet");
     }
 
     /** Cho client bay và đặt nó ở điểm nhìn. */
-    private void move(Player player, Cam cam) {
+    private void move(Player player, Cam cam, Location to) {
         cam.confirmed = false;
         send(player, new WrapperPlayServerPlayerAbilities(false, true, true,
                 player.getGameMode() == GameMode.CREATIVE, 0.05f, 0.1f));
         int id = teleportIds.decrementAndGet();
         cam.teleports.add(id);
-        Location to = cam.vantage;
         cam.view = new View(to.getX(), to.getY(), to.getZ(), to.getYaw(), to.getPitch());
         send(player, new WrapperPlayServerPlayerPositionAndLook(new Vector3d(to.getX(), to.getY(), to.getZ()),
                 to.getYaw(), to.getPitch(), (byte) 0, id, false));
+    }
+
+    /**
+     * Chỉ client thấy: thanh đồ và tay phụ chứa vật phẩm có mô hình rỗng, nên không vẽ tay hay đồ.
+     * Kho đồ thật trên server không đổi.
+     */
+    private static void hideHands(Player player) {
+        org.bukkit.inventory.ItemStack blank = new org.bukkit.inventory.ItemStack(Material.PAPER);
+        ItemMeta meta = blank.getItemMeta();
+        meta.setItemModel(NamespacedKey.minecraft("air"));
+        meta.setHideTooltip(true);
+        blank.setItemMeta(meta);
+        var item = SpigotConversionUtil.fromBukkitItemStack(blank);
+        // Ô 36-44 là thanh đồ, 45 là tay phụ
+        for (int slot = 36; slot <= 45; slot++) {
+            send(player, new WrapperPlayServerSetSlot(0, 0, slot, item));
+        }
+    }
+
+    private void zoom(Player player, Cam cam, boolean in) {
+        if (!cam.confirmed) {
+            return;
+        }
+        Location eye = eye(player);
+        Vector direction = eye.getDirection();
+        var hit = eye.getWorld().rayTraceBlocks(eye, direction, 128);
+        double distance = hit == null ? 32 : hit.getHitPosition().distance(eye.toVector());
+        double step = Aiming.zoomStep(distance, in);
+        if (step == 0) {
+            return;
+        }
+        Location to = eye.clone().subtract(0, EYE_HEIGHT, 0).add(direction.multiply(step));
+        if (to.distanceSquared(cam.vantage) <= LEASH * LEASH
+                && to.getWorld().isChunkLoaded(to.getBlockX() >> 4, to.getBlockZ() >> 4)
+                && to.getBlock().isPassable() && to.clone().add(0, 1, 0).getBlock().isPassable()) {
+            move(player, cam, to);
+        }
     }
 
     private static void send(Player player, PacketWrapper<?> packet) {
@@ -146,7 +199,14 @@ public final class PacketCamera implements AimCamera, PacketListener, Listener {
     @Override
     public void leash(Player player) {
         Cam cam = cams.get(player.getUniqueId());
-        if (cam == null || !cam.confirmed) {
+        if (cam == null) {
+            return;
+        }
+        // Server có thể gửi lại kho đồ thật, nên thỉnh thoảng ẩn lại
+        if (++cam.refresh % 10 == 0) {
+            hideHands(player);
+        }
+        if (!cam.confirmed) {
             return;
         }
         View view = cam.view;
@@ -154,7 +214,7 @@ public final class PacketCamera implements AimCamera, PacketListener, Listener {
         double y = view.y() - cam.vantage.getY();
         double z = view.z() - cam.vantage.getZ();
         if (x * x + y * y + z * z > LEASH * LEASH) {
-            move(player, cam);
+            move(player, cam, cam.vantage);
             messages.get().send(player, "overview-leash");
         }
     }
@@ -224,6 +284,16 @@ public final class PacketCamera implements AimCamera, PacketListener, Listener {
             if (cam.confirmed) {
                 update(cam, new WrapperPlayClientPlayerFlying(event));
             }
+        } else if (type == PacketType.Play.Client.HELD_ITEM_CHANGE) {
+            event.setCancelled(true);
+            scroll(id, cam, new WrapperPlayClientHeldItemChange(event).getSlot());
+            event.getUser().sendPacket(new WrapperPlayServerHeldItemChange(cam.slot));
+        } else if (type == PacketType.Play.Client.CLICK_WINDOW
+                || type == PacketType.Play.Client.CREATIVE_INVENTORY_ACTION
+                || type == PacketType.Play.Client.PICK_ITEM_FROM_BLOCK
+                || type == PacketType.Play.Client.PICK_ITEM_FROM_ENTITY) {
+            // Client đang cầm đồ giả, không cho thao tác kho đồ
+            event.setCancelled(true);
         } else if (type == PacketType.Play.Client.PLAYER_ABILITIES
                 || type == PacketType.Play.Client.VEHICLE_MOVE
                 || type == PacketType.Play.Client.INTERACT_ENTITY
@@ -252,6 +322,26 @@ public final class PacketCamera implements AimCamera, PacketListener, Listener {
             event.setCancelled(true);
             decide(id, cam, cancel);
         }
+    }
+
+    /** Lăn chuột: zoom; giữ Shift thì xoay công trình. */
+    private void scroll(UUID id, Cam cam, int slot) {
+        int delta = Math.floorMod(slot - cam.slot, 9);
+        if (delta == 0) {
+            return;
+        }
+        boolean up = delta > 4;
+        scheduler.global(() -> {
+            Player player = Bukkit.getPlayer(id);
+            if (player == null || cams.get(id) != cam) {
+                return;
+            }
+            if (player.isSneaking()) {
+                rotate.accept(player, up ? 3 : 1);
+            } else {
+                zoom(player, cam, up);
+            }
+        });
     }
 
     private static void update(Cam cam, WrapperPlayClientPlayerFlying packet) {

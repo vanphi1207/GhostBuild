@@ -8,6 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class AimingTest {
 
     @Test
+    void zoomSlowsDownNearTheTarget() {
+        assertEquals(6, Aiming.zoomStep(60, true));
+        assertEquals(3, Aiming.zoomStep(10, true));
+        assertEquals(1, Aiming.zoomStep(4, true));
+        assertEquals(0, Aiming.zoomStep(2, true));
+        assertEquals(-1, Aiming.zoomStep(2, false));
+        assertEquals(-6, Aiming.zoomStep(60, false));
+    }
+
+    @Test
     void readsFacingFromAnyYaw() {
         assertEquals("south", Aiming.facing(10));
         assertEquals("west", Aiming.facing(90));
