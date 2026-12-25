@@ -57,3 +57,4 @@ aim: # xem trước khi đang chọn vị trí
   preview: shape # shape: đúng hình dạng công trình; outline: chỉ khung hộp (nhẹ nhất)
   max-boxes: 300 # số entity tối đa cho một bản xem trước; vượt thì hình được làm thô hơn
   glow: true # viền sáng, tắt để tăng FPS
+  overview: packet # packet: chỉ góc nhìn bay lên (cần PacketEvents); teleport: dịch chuyển thật; off

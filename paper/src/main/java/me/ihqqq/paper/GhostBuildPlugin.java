@@ -30,6 +30,9 @@ import me.ihqqq.paper.adapter.WorldEditSchematicLoader;
 import me.ihqqq.paper.command.BlueprintImporter;
 import me.ihqqq.paper.command.GhostBuildCommand;
 import me.ihqqq.paper.render.BlockDisplayRenderer;
+import me.ihqqq.paper.render.CameraSwitch;
+import me.ihqqq.paper.render.Overview;
+import me.ihqqq.paper.render.PacketCamera;
 import me.ihqqq.paper.render.PlacementController;
 import me.ihqqq.paper.storage.YamlBlueprintRepository;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -53,6 +56,8 @@ public final class GhostBuildPlugin extends JavaPlugin {
     private BlueprintCache cache;
     private BlueprintImporter importer;
     private PlacementController placements;
+    private PacketCamera packetCamera;
+    private AimSettings currentAim;
     private EasyPlaceSettings easyPlaceSettings;
     private EasyPlaceService easyPlace;
     private ChestLinks chestLinks;
@@ -102,6 +107,16 @@ public final class GhostBuildPlugin extends JavaPlugin {
                 () -> easyPlaceSettings);
         placements.progress().chestCounter(chestLinks::count);
         getServer().getPluginManager().registerEvents(easyPlace, this);
+        PlacementController controller = placements;
+        Overview teleportCamera = new Overview(this, scheduler, () -> messages, controller::abortAim);
+        getServer().getPluginManager().registerEvents(teleportCamera, this);
+        // Chỉ nạp lớp dùng PacketEvents khi plugin đó có mặt
+        if (getServer().getPluginManager().isPluginEnabled("packetevents")) {
+            packetCamera = new PacketCamera(scheduler, () -> messages, controller::confirm, controller::abortAim);
+            packetCamera.register();
+            getServer().getPluginManager().registerEvents(packetCamera, this);
+        }
+        controller.overview(new CameraSwitch(packetCamera, teleportCamera, () -> currentAim));
         getServer().getPluginManager().registerEvents(placements, this);
         placements.configureAim(aimSettings());
         scheduler.repeating(placements::tick);
@@ -151,6 +166,9 @@ public final class GhostBuildPlugin extends JavaPlugin {
         }
         if (placements != null) {
             placements.shutdown();
+            if (packetCamera != null) {
+                packetCamera.unregister();
+            }
         }
         if (database != null) {
             database.shutdown();
@@ -214,7 +232,8 @@ public final class GhostBuildPlugin extends JavaPlugin {
     }
 
     private AimSettings aimSettings() {
-        return AimSettings.read(getConfig()::get, getLogger()::warning);
+        currentAim = AimSettings.read(getConfig()::get, getLogger()::warning);
+        return currentAim;
     }
 
     private RenderSettings renderSettings() {

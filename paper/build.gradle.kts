@@ -14,6 +14,7 @@ dependencies {
     compileOnly("com.sk89q.worldguard:worldguard-core:7.0.9") { isTransitive = false }
     compileOnly("com.sk89q.worldguard:worldguard-bukkit:7.0.9") { isTransitive = false }
     compileOnly("com.github.GriefPrevention:GriefPrevention:16.18.2") { isTransitive = false }
+    compileOnly("com.github.retrooper:packetevents-api:2.14.0") { isTransitive = false }
     // Server tự tải lúc chạy, xem "libraries" trong plugin.yml
     compileOnly("com.zaxxer:HikariCP:5.1.0") { isTransitive = false }
 

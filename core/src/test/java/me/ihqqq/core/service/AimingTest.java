@@ -8,6 +8,22 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class AimingTest {
 
     @Test
+    void readsFacingFromAnyYaw() {
+        assertEquals("south", Aiming.facing(10));
+        assertEquals("west", Aiming.facing(90));
+        assertEquals("north", Aiming.facing(-180));
+        assertEquals("east", Aiming.facing(-90));
+        assertEquals("south", Aiming.facing(725));
+    }
+
+    @Test
+    void vantageGrowsWithTheBuildButStaysBounded() {
+        assertEquals(new Aiming.Vantage(8, 7), Aiming.vantage(new Vec3i(3, 3, 3)));
+        assertEquals(new Aiming.Vantage(19, 21.5), Aiming.vantage(new Vec3i(20, 12, 10)));
+        assertEquals(new Aiming.Vantage(32, 32), Aiming.vantage(new Vec3i(100, 80, 100)));
+    }
+
+    @Test
     void buildExtendsAwayFromThePlayer() {
         Vec3i target = new Vec3i(10, 64, 10);
         Vec3i size = new Vec3i(5, 3, 8);

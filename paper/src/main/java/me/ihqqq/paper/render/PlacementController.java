@@ -1,6 +1,5 @@
 package me.ihqqq.paper.render;
 
-import java.util.Locale;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
@@ -124,7 +123,8 @@ public final class PlacementController implements Listener {
     private final AccessService access;
     private final Supplier<OwnershipSettings> ownershipSettings;
     private RenderSettings settings;
-    private AimSettings aimSettings = new AimSettings(false, 300, true);
+    private AimSettings aimSettings = new AimSettings(false, 300, true, AimSettings.Camera.OFF);
+    private AimCamera overview;
     private long ticks;
 
     public PlacementController(Scheduler scheduler, BlueprintRepository repository, Supplier<BlueprintCache> cache,
@@ -454,6 +454,25 @@ public final class PlacementController implements Listener {
                 "id", s.placement.blueprintId(), "layers", Integer.toString(s.source.size().y()));
     }
 
+    public void overview(AimCamera value) {
+        overview = value;
+    }
+
+    /** Hủy chế độ ngắm, ví dụ khi người chơi bị tấn công lúc đang nhìn từ trên cao. */
+    public void abortAim(Player player) {
+        Session s = aiming(player);
+        if (s != null) {
+            cancelAim(player, s);
+        }
+    }
+
+    private void endOverview(UUID id) {
+        Player player = Bukkit.getPlayer(id);
+        if (overview != null && player != null) {
+            overview.end(player);
+        }
+    }
+
     private void startAiming(Player player, Session s) {
         s.aiming = true;
         s.outline = renderer.outline();
@@ -461,6 +480,10 @@ public final class PlacementController implements Listener {
         engine.hide(player.getUniqueId());
         changed(s);
         messages.get().send(player, "aim-started");
+        if (overview != null) {
+            overview.start(player, new Transform(s.placement.mirror(), s.placement.rotation())
+                    .size(s.source.size()));
+        }
         aim(player.getUniqueId(), s);
     }
 
@@ -490,11 +513,16 @@ public final class PlacementController implements Listener {
         Transform transform = new Transform(s.placement.mirror(), s.placement.rotation());
         Vec3i size = transform.size(s.source.size());
         Vec3i origin = s.placement.origin();
-        RayTraceResult hit = player.rayTraceBlocks(64);
+        if (overview != null) {
+            overview.leash(player);
+        }
+        Location eye = overview != null ? overview.eye(player) : player.getEyeLocation();
+        double range = overview != null && overview.active(player) ? 128 : 64;
+        RayTraceResult hit = eye.getWorld().rayTraceBlocks(eye, eye.getDirection(), range);
         if (hit != null && hit.getHitBlock() != null && hit.getHitBlockFace() != null) {
             Block block = hit.getHitBlock();
             Block cell = block.isReplaceable() ? block : block.getRelative(hit.getHitBlockFace());
-            origin = Aiming.origin(position(cell), size, player.getFacing().name().toLowerCase(Locale.ROOT));
+            origin = Aiming.origin(position(cell), size, Aiming.facing(eye.getYaw()));
         }
         Placement next = new Placement(s.placement.blueprintId(), player.getWorld().getUID(), origin,
                 s.placement.mirror(), s.placement.rotation(), s.placement.layer());
@@ -521,6 +549,7 @@ public final class PlacementController implements Listener {
         s.previous = null;
         s.lockedTick = ticks;
         s.outline.remove();
+        endOverview(player.getUniqueId());
         s.plannedAt = null;
         transform(player.getUniqueId(), s);
         changed(s);
@@ -886,6 +915,9 @@ public final class PlacementController implements Listener {
     public void shutdown() {
         loading.clear();
         sessions.values().forEach(PlacementController::removeOutline);
+        if (overview != null) {
+            overview.endAll();
+        }
         sessions.clear();
         progress.clear();
         engine.clear();
@@ -898,6 +930,7 @@ public final class PlacementController implements Listener {
     }
 
     private void drop(UUID id) {
+        endOverview(id);
         Session removed = sessions.remove(id);
         if (removed != null) {
             removeOutline(removed);
