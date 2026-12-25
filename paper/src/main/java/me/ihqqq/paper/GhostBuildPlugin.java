@@ -3,6 +3,7 @@ package me.ihqqq.paper;
 import me.ihqqq.paper.easy.EasyPlaceService;
 import me.ihqqq.paper.easy.FloatingBlocks;
 import me.ihqqq.paper.easy.ChestLinks;
+import me.ihqqq.core.config.AimSettings;
 import me.ihqqq.core.config.EasyPlaceSettings;
 import me.ihqqq.paper.protect.ProtectionGuard;
 import me.ihqqq.paper.adapter.WorldGuardCheck;
@@ -102,6 +103,7 @@ public final class GhostBuildPlugin extends JavaPlugin {
         placements.progress().chestCounter(chestLinks::count);
         getServer().getPluginManager().registerEvents(easyPlace, this);
         getServer().getPluginManager().registerEvents(placements, this);
+        placements.configureAim(aimSettings());
         scheduler.repeating(placements::tick);
         scheduler.repeating(easyPlace::tick);
     }
@@ -182,6 +184,7 @@ public final class GhostBuildPlugin extends JavaPlugin {
                 Duration.ofMinutes(settings.cacheExpireMinutes()), System::nanoTime);
         if (placements != null) {
             placements.configure(renderSettings());
+            placements.configureAim(aimSettings());
             placements.configureProgress(progressSettings());
         }
     }
@@ -208,6 +211,10 @@ public final class GhostBuildPlugin extends JavaPlugin {
 
     private ProgressSettings progressSettings() {
         return ProgressSettings.read(getConfig()::get, getLogger()::warning);
+    }
+
+    private AimSettings aimSettings() {
+        return AimSettings.read(getConfig()::get, getLogger()::warning);
     }
 
     private RenderSettings renderSettings() {

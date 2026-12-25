@@ -52,3 +52,8 @@ easyplace:
   chest-radius: 16 # khoảng cách tối đa từ rương tới công trình
   max-chests: 6
   allow-unsupported: true # đặt cả block chưa có điểm tựa (đuốc, ray, cát...)
+
+aim: # xem trước khi đang chọn vị trí
+  preview: shape # shape: đúng hình dạng công trình; outline: chỉ khung hộp (nhẹ nhất)
+  max-boxes: 300 # số entity tối đa cho một bản xem trước; vượt thì hình được làm thô hơn
+  glow: true # viền sáng, tắt để tăng FPS

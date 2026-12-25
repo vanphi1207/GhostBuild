@@ -9,7 +9,9 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.block.Action;
 import me.ihqqq.core.service.Aiming;
+import me.ihqqq.core.service.BoxMesher;
 import me.ihqqq.core.config.OwnershipSettings;
+import me.ihqqq.core.config.AimSettings;
 import me.ihqqq.core.config.ProgressSettings;
 import me.ihqqq.core.config.RenderSettings;
 import me.ihqqq.core.model.BlockState;
@@ -91,6 +93,9 @@ public final class PlacementController implements Listener {
         /** Vị trí cũ khi ngắm lại, để hủy thì quay về. */
         private Placement previous;
         private AimOutline outline;
+        /** Hình dạng đã gộp, theo tọa độ bản gốc; null khi chưa tính hoặc đang tắt. */
+        private List<Box> boxes;
+        private boolean meshing;
         private long lockedTick = -10;
         private long droppedTick = -10;
         private long lastActive = System.nanoTime();
@@ -119,6 +124,7 @@ public final class PlacementController implements Listener {
     private final AccessService access;
     private final Supplier<OwnershipSettings> ownershipSettings;
     private RenderSettings settings;
+    private AimSettings aimSettings = new AimSettings(false, 300, true);
     private long ticks;
 
     public PlacementController(Scheduler scheduler, BlueprintRepository repository, Supplier<BlueprintCache> cache,
@@ -156,6 +162,12 @@ public final class PlacementController implements Listener {
 
     public void configureProgress(ProgressSettings value) {
         progress.configure(value);
+    }
+
+    public void configureAim(AimSettings value) {
+        aimSettings = value;
+        sessions.values().forEach(s -> s.boxes = null);
+        sessions.values().stream().filter(s -> s.aiming).forEach(this::mesh);
     }
 
     public void tick() {
@@ -445,10 +457,28 @@ public final class PlacementController implements Listener {
     private void startAiming(Player player, Session s) {
         s.aiming = true;
         s.outline = renderer.outline();
+        mesh(s);
         engine.hide(player.getUniqueId());
         changed(s);
         messages.get().send(player, "aim-started");
         aim(player.getUniqueId(), s);
+    }
+
+    /** Gộp block thành hộp một lần cho mỗi hình chiếu, ngoài luồng chính. Trong lúc chờ vẫn hiện khung. */
+    private void mesh(Session s) {
+        if (!aimSettings.shape() || s.boxes != null || s.meshing) {
+            return;
+        }
+        s.meshing = true;
+        Blueprint source = s.source;
+        int limit = aimSettings.maxBoxes();
+        scheduler.async(() -> {
+            List<Box> boxes = BoxMesher.mesh(source, limit);
+            scheduler.global(() -> {
+                s.boxes = boxes;
+                s.meshing = false;
+            });
+        });
     }
 
     /** Dời khung theo hướng nhìn. */
@@ -472,7 +502,10 @@ public final class PlacementController implements Listener {
             s.placement = next;
             s.lastActive = System.nanoTime();
         }
-        s.outline.update(player, origin, size, transform.direction("north"));
+        Vec3i original = s.source.size();
+        List<Box> shape = !aimSettings.shape() || s.boxes == null ? null
+                : s.boxes.stream().map(box -> transform.box(box, original)).toList();
+        s.outline.update(player, origin, size, transform.direction("north"), shape, aimSettings.glow());
         player.sendActionBar(messages.get().component("aim-bar",
                 "size", size.x() + "x" + size.y() + "x" + size.z(),
                 "pos", origin.x() + " " + origin.y() + " " + origin.z(),

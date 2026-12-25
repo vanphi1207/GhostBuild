@@ -2,6 +2,7 @@ package me.ihqqq.core.transform;
 
 import me.ihqqq.core.model.BlockState;
 import me.ihqqq.core.model.Blueprint;
+import me.ihqqq.core.model.Box;
 import me.ihqqq.core.model.Vec3i;
 
 import java.util.List;
@@ -31,6 +32,14 @@ public record Transform(Mirror mirror, Rotation rotation) {
             length = swap;
         }
         return new Vec3i(x, pos.y(), z);
+    }
+
+    /** Xoay và lật một hộp trong tọa độ của bản gốc. */
+    public Box box(Box box, Vec3i original) {
+        Vec3i a = position(box.min(), original);
+        Vec3i b = position(box.max(), original);
+        return new Box(new Vec3i(Math.min(a.x(), b.x()), a.y(), Math.min(a.z(), b.z())),
+                new Vec3i(Math.max(a.x(), b.x()), b.y(), Math.max(a.z(), b.z())));
     }
 
     public String direction(String direction) {
